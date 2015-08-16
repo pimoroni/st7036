@@ -177,7 +177,8 @@ class st7036():
         
     def create_animation(self, anim_pos, anim_map, frame_rate):
         self.create_char(anim_pos, anim_map[0])
-        self.animations[anim_pos] = [anim_map,frame_rate]
+        #self.animations[anim_pos] = [anim_map,frame_rate]
+        self.animations.insert(anim_pos,[anim_map,frame_rate])
         self.set_cursor_position(0,1)
 
     def update_animations(self):
