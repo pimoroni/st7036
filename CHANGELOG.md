@@ -1,3 +1,12 @@
+2.0.0
+-----
+
+* Repackaged to pyproject.toml/hatch, library/ flattened to repo root
+* Migrated from RPi.GPIO to gpiod/gpiodevice for Pi 5 and Bookworm+ support
+* `register_select_pin`/`reset_pin` now also accept a `(LineRequest, offset)` tuple
+* Dropped the module-level `__main__` demo, now `examples/test.py`
+* Python 3.9 or later
+
 1.4.4
 -----
 
@@ -51,4 +60,3 @@
 -----
 
 * Initial release
-

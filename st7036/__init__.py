@@ -1,17 +1,20 @@
+"""Driver for ST7036-based character LCD displays."""
+
 import time
-import sys
+from importlib.metadata import PackageNotFoundError, version
+
+import gpiod
+import gpiodevice
+import spidev
+from gpiod.line import Direction, Value
 
 try:
-    import spidev
-except ImportError:
-    raise RuntimeError("This library requires the spidev module\nInstall with: sudo pip install spidev")
+    __version__ = version("st7036")
+except PackageNotFoundError:
+    __version__ = "0.0.0"
 
-try:
-    import RPi.GPIO as GPIO
-except ImportError:
-    raise RuntimeError("This library requires the RPi.GPIO module\nInstall with: sudo pip install RPi.GPIO")
-
-__version__ = '1.4.4'
+OUTL = gpiod.LineSettings(direction=Direction.OUTPUT, output_value=Value.INACTIVE)
+OUTH = gpiod.LineSettings(direction=Direction.OUTPUT, output_value=Value.ACTIVE)
 
 COMMAND_CLEAR = 0b00000001
 COMMAND_HOME = 0b00000010
@@ -27,7 +30,7 @@ TOP = 1
 BOTTOM = 0
 
 
-class st7036():
+class st7036:
     def __init__(self,
                  register_select_pin,
                  reset_pin=None,
@@ -36,29 +39,26 @@ class st7036():
                  spi_chip_select=0,
                  instruction_set_template=0b00111000):
 
-        GPIO.setmode(GPIO.BCM)
-        GPIO.setwarnings(False)
+        gpiodevice.friendly_errors = True
 
         self.spi = spidev.SpiDev()
         self.spi.open(0, spi_chip_select)
         self.spi.max_speed_hz = 1000000
 
-        self.reset_pin = reset_pin
         self.row_offsets = ([0x00], [0x00, 0x40], [0x00, 0x10, 0x20])[rows - 1]
         self.rows = rows
         self.columns = columns
 
+        self.reset_pin = self.get_reset_pin(reset_pin) if isinstance(reset_pin, int) else reset_pin
+        self.register_select_pin = self.get_register_select_pin(register_select_pin) if isinstance(register_select_pin, int) else register_select_pin
+
         if self.reset_pin is not None:
-            GPIO.setup(self.reset_pin, GPIO.OUT)
-            GPIO.output(self.reset_pin, GPIO.LOW)
+            self.set_pin(self.reset_pin, False)
             time.sleep(0.001)
-            GPIO.output(self.reset_pin, GPIO.HIGH)
+            self.set_pin(self.reset_pin, True)
             time.sleep(0.001)
 
-        GPIO.setup(register_select_pin, GPIO.OUT)
-        GPIO.output(register_select_pin, GPIO.HIGH)
-
-        self.register_select_pin = register_select_pin
+        self.set_pin(self.register_select_pin, True)
         self.instruction_set_template = instruction_set_template
 
         self._enabled = True
@@ -78,11 +78,24 @@ class st7036():
         self.set_contrast(40)
         self.clear()
 
+    @staticmethod
+    def get_register_select_pin(pin):
+        return gpiodevice.get_pin(pin, "st7036-rs", OUTH)
+
+    @staticmethod
+    def get_reset_pin(pin):
+        return gpiodevice.get_pin(pin, "st7036-rst", OUTL)
+
+    @staticmethod
+    def set_pin(pin, state):
+        lines, offset = pin
+        lines.set_value(offset, Value.ACTIVE if state else Value.INACTIVE)
+
     def reset(self):
         if self.reset_pin is not None:
-            GPIO.output(self.reset_pin, GPIO.LOW)
+            self.set_pin(self.reset_pin, False)
             time.sleep(0.001)
-            GPIO.output(self.reset_pin, GPIO.HIGH)
+            self.set_pin(self.reset_pin, True)
 
     def set_bias(self, bias=1):
         self._write_command(COMMAND_BIAS | (bias << 4) | 1, 1)
@@ -100,7 +113,7 @@ class st7036():
         if type(contrast) is not int:
             raise TypeError("contrast must be an integer")
 
-        if contrast not in range(0, 0x40):
+        if contrast not in range(0x40):
             raise ValueError("contrast must be an integer in the range 0..0x3F")
 
         # For 3.3v operation the booster must be on, which is
@@ -190,7 +203,7 @@ class st7036():
         Args:
             value (string): The string to write
         """
-        GPIO.output(self.register_select_pin, GPIO.HIGH)
+        self.set_pin(self.register_select_pin, True)
 
         for i in [ord(char) for char in value]:
             self.spi.xfer([i])
@@ -229,8 +242,8 @@ class st7036():
             return False
 
         baseAddress = char_pos * 8
-        for i in range(0, 8):
-            self._write_command((0x40 | (baseAddress + i)))
+        for i in range(8):
+            self._write_command(0x40 | (baseAddress + i))
             self._write_char(char_map[i])
 
         self.home()
@@ -253,18 +266,18 @@ class st7036():
         self._write_command(COMMAND_DOUBLE | (position << 3), 2)
 
     def _write_char(self, value):
-        GPIO.output(self.register_select_pin, GPIO.HIGH)
+        self.set_pin(self.register_select_pin, True)
         self.spi.xfer([value])
 
         time.sleep(0.0001)
 
     def _write_instruction_set(self, instruction_set=0):
-        GPIO.output(self.register_select_pin, GPIO.LOW)
+        self.set_pin(self.register_select_pin, False)
         self.spi.xfer([self.instruction_set_template | instruction_set | (self._double_height << 2)])
         time.sleep(0.00006)
 
     def _write_command(self, value, instruction_set=0):
-        GPIO.output(self.register_select_pin, GPIO.LOW)
+        self.set_pin(self.register_select_pin, False)
 
         # select correct instruction set
         self._write_instruction_set(instruction_set)
@@ -273,57 +286,3 @@ class st7036():
         self.spi.xfer([value])
 
         time.sleep(0.00006)
-
-
-if __name__ == "__main__":
-    print("st7036 test cycles")
-
-    import os
-    import random
-
-    # disable output buffering for our test activity dots
-    sys.stdout = os.fdopen(sys.stdout.fileno(), 'w', 0)
-
-    lcd = st7036(register_select_pin=25, rows=3, columns=16)
-    lcd.set_display_mode()
-    lcd.set_contrast(40)
-    lcd.clear()
-
-    print(">> fill screen")
-    for i in range(48):
-        lcd.set_cursor_offset(i)
-        time.sleep(.05)
-        lcd.write(chr(i + 65))
-        time.sleep(.02)
-
-    print(">> cycle character set")
-    for i in range(256 - 48 - 65):
-        lcd.set_cursor_offset(0x00)
-        lcd.write("".join([chr(i + j + 65) for j in range(48)]))
-        time.sleep(.02)
-        lcd.clear()
-    lcd.clear()
-
-    print(">> test contrast range")
-    lcd.set_cursor_offset(0x10)
-    lcd.write("test contrast")
-    for i in range(0x40):
-        lcd.set_contrast(i)
-        time.sleep(0.02)
-    for i in reversed(range(0x40)):
-        lcd.set_contrast(i)
-        time.sleep(0.02)
-
-    lcd.set_contrast(40)
-    lcd.clear()
-
-    print(">> test set cursor position")
-    for i in range(50):
-        row = random.randint(0, 3 - 1)
-        column = random.randint(0, 16 - 1)
-
-        lcd.set_cursor_position(column, row)
-        lcd.write(chr(0b01101111))
-        time.sleep(.10)
-        lcd.set_cursor_position(column, row)
-        lcd.write(" ")
