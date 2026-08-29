@@ -60,4 +60,3 @@
 -----
 
 * Initial release
-
